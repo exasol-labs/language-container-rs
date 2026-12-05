@@ -824,7 +824,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-exasol-udf"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "exasol-udf-sdk",
  "goblin",
@@ -1508,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "exa-mock-db"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "bench-schema",
  "chrono",
@@ -1522,7 +1522,7 @@ dependencies = [
 
 [[package]]
 name = "exa-proto"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "bytes",
  "prost 0.13.5",
@@ -1532,7 +1532,7 @@ dependencies = [
 
 [[package]]
 name = "exa-udf-runtime"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "annotated-fixture",
  "arrow 60.1.0",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "exa-zmq-protocol"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "bytes",
  "exa-proto",
@@ -1583,9 +1583,9 @@ dependencies = [
 
 [[package]]
 name = "exarrow-rs"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b5e65ed83ca5e9b561284de96f11e464fd575be6f49b04a1d60fd968469584f"
+checksum = "f94da8f68a4e0ba64a8fa2622939cfbbc6d958170b83a0062f0f49cfb79241d5"
 dependencies = [
  "arrow 60.1.0",
  "async-trait",
@@ -1616,7 +1616,7 @@ dependencies = [
 
 [[package]]
 name = "exasol-udf-macros"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "exasol-udf-sdk",
  "proc-macro2",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "exasol-udf-sdk"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "arrow 60.1.0",
  "chrono",
@@ -1639,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "exaudfclient"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "exa-udf-runtime",
  "tracing",
@@ -1719,9 +1719,9 @@ checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -2311,7 +2311,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "it"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "arrow 60.1.0",
@@ -4752,9 +4752,9 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
