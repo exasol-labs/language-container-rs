@@ -189,6 +189,9 @@ jobs:
         # serialising the whole workspace. Coverage from both passes is
         # accumulated (--no-report) and merged into a single report.
         run: |
+          # --no-report keeps old .profraw files, and the restored cache can hold
+          # files from another toolchain, which make llvm-profdata reject the merge.
+          cargo llvm-cov clean --workspace
           cargo llvm-cov --no-report \
             --exclude it \
             --exclude exa-udf-runtime \
