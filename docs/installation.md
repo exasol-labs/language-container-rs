@@ -218,7 +218,7 @@ ABI fingerprint (SDK version plus `rustc` version) when it loads a `.so`, and a
 mismatch fails every call:
 
 ```text
-F-UDF-CL-RUST-9001: Fingerprint mismatch: expected 0.32.0:rustc_1.98.1__…, found 0.33.0:rustc_1.98.1__…
+F-UDF-CL-RUST-9001: Fingerprint mismatch: expected 0.32.0:rustc_1.100.1__…, found 0.33.0:rustc_1.100.1__…
 ```
 
 `expected` is the installed SLC and `found` is the `.so`. Install the SLC version that

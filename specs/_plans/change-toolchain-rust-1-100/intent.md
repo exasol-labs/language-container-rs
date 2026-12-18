@@ -12,5 +12,5 @@
 ## Directions
 
 - [D1] No feature spec delta; the specs already name no Rust version, so the toolchain behavior they describe is unchanged.
-- [D2] Lints or compile errors that Rust 1.99 or 1.100 adds are fixed in this plan; CI runs clippy with `-D warnings` on the pinned toolchain.
+- [D2] Breakage that Rust or Cargo 1.99/1.100 adds is fixed in this plan: new clippy lints (CI runs `-D warnings`) and the stabilized Cargo build-dir layout, which moved the fixture cdylibs that the tests `dlopen`.
 - [D3] Recorded ADRs and the historical `rust:1.94-trixie` comment in the `Dockerfile` stay unchanged; they record past observations, not the current pin.

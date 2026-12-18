@@ -282,25 +282,26 @@ fn value_to_parameter(v: &Value) -> Result<Parameter, UdfError> {
     }
 }
 
+fn cb_log(msg: &str) {
+    use std::io::Write;
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/cb_debug.txt")
+    {
+        Ok(mut f) => {
+            let _ = writeln!(f, "{msg}");
+        }
+        Err(_) => {
+            let _ = writeln!(std::io::stderr(), "[slc-cb] {msg}");
+        }
+    }
+}
+
 /// Open a new external-client session to the named-connection address.
 /// Connect-back is always a new session and a new transaction — the Exasol core
 /// cannot share the invoking query's transaction with a container UDF. SSL
 /// verification is disabled per project rules.
-fn cb_log(msg: &str) {
-    use std::io::Write;
-    for path in &["/tmp/cb_debug.txt"] {
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = writeln!(f, "{msg}");
-            return;
-        }
-    }
-    let _ = writeln!(std::io::stderr(), "[slc-cb] {msg}");
-}
-
 pub fn open_connection(conn_info: &ConnInfo) -> Result<RuntimeExaConnection, UdfError> {
     ensure_rustls_provider();
     let dsn = build_dsn(conn_info);
