@@ -185,3 +185,36 @@ fn connect_back_diagnostics_are_debug_tracing_events() {
         "connect-back diagnostics leak above debug:\n{at_info}"
     );
 }
+
+#[test]
+fn guarded_turns_a_panic_into_a_named_connect_back_error() {
+    let err = guarded("execute_batch", || -> Result<(), UdfError> {
+        panic!("boom")
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&err, UdfError::ConnectBack(m) if m == "panic in execute_batch: boom"),
+        "{err:?}"
+    );
+    let owned = guarded("commit", || -> Result<(), UdfError> {
+        panic!("{}", String::from("x"))
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&owned, UdfError::ConnectBack(m) if m == "panic in commit: x"),
+        "{owned:?}"
+    );
+}
+
+#[test]
+fn guarded_passes_results_through() {
+    assert_eq!(guarded("begin", || Ok(7)).unwrap(), 7);
+    let err = guarded("begin", || -> Result<(), UdfError> {
+        Err(UdfError::ConnectBack("refused".into()))
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&err, UdfError::ConnectBack(m) if m == "refused"),
+        "{err:?}"
+    );
+}

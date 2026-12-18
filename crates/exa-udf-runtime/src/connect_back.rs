@@ -84,38 +84,17 @@ impl ExaConnection for RuntimeExaConnection {
         f: &mut dyn FnMut(Vec<Value>) -> Result<(), UdfError>,
     ) -> Result<(), UdfError> {
         tracing::debug!("query_for_each: '{sql}'");
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let batches = guarded("query_for_each", || {
             connect_back_rt().block_on(async {
-                let batches = self
-                    .inner
+                self.inner
                     .execute(sql)
                     .await
                     .map_err(|e| UdfError::ConnectBack(e.to_string()))?
                     .fetch_all()
                     .await
-                    .map_err(|e| UdfError::ConnectBack(e.to_string()))?;
-                Ok::<Vec<_>, UdfError>(batches)
+                    .map_err(|e| UdfError::ConnectBack(e.to_string()))
             })
-        }));
-        tracing::debug!("query_for_each: fetch done");
-        let batches = match result {
-            Ok(Ok(batches)) => batches,
-            Ok(Err(e)) => {
-                tracing::debug!("query_for_each: error: {e}");
-                return Err(e);
-            }
-            Err(payload) => {
-                let msg = payload
-                    .downcast_ref::<&str>()
-                    .copied()
-                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                    .unwrap_or("unknown panic payload");
-                tracing::debug!("query_for_each panic: {msg}");
-                return Err(UdfError::ConnectBack(format!(
-                    "panic in query_for_each: {msg}"
-                )));
-            }
-        };
+        })?;
         tracing::debug!("query_for_each: ok, {} batches", batches.len());
         for batch in batches {
             let rows = exasol_udf_sdk::connect_back::record_batch_to_rows(&batch)?;
@@ -142,25 +121,12 @@ impl ExaConnection for RuntimeExaConnection {
 
     fn execute(&mut self, sql: &str) -> Result<u64, UdfError> {
         tracing::debug!("execute: '{sql}'");
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        guarded("execute", || {
             connect_back_rt()
                 .block_on(self.inner.execute_update(sql))
                 .map(|rows| rows.max(0) as u64)
                 .map_err(|e| UdfError::ConnectBack(e.to_string()))
-        }));
-        tracing::debug!("execute: returned from block_on");
-        match result {
-            Ok(r) => r,
-            Err(payload) => {
-                let msg = payload
-                    .downcast_ref::<&str>()
-                    .copied()
-                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                    .unwrap_or("unknown panic payload");
-                tracing::debug!("execute panic: {msg}");
-                Err(UdfError::ConnectBack(format!("panic in execute: {msg}")))
-            }
-        }
+        })
     }
 
     fn begin(&mut self) -> Result<(), UdfError> {
@@ -184,7 +150,7 @@ impl ExaConnection for RuntimeExaConnection {
             .iter()
             .map(|row| row.iter().map(value_to_parameter).collect::<Result<_, _>>())
             .collect::<Result<_, _>>()?;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        guarded("execute_batch", || {
             connect_back_rt().block_on(async {
                 let stmt = self
                     .inner
@@ -202,22 +168,7 @@ impl ExaConnection for RuntimeExaConnection {
                 }
                 count.map(|n| n.max(0) as u64)
             })
-        }));
-        tracing::debug!("execute_batch: returned from block_on");
-        match result {
-            Ok(r) => r,
-            Err(payload) => {
-                let msg = payload
-                    .downcast_ref::<&str>()
-                    .copied()
-                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                    .unwrap_or("unknown panic payload");
-                tracing::debug!("execute_batch panic: {msg}");
-                Err(UdfError::ConnectBack(format!(
-                    "panic in execute_batch: {msg}"
-                )))
-            }
-        }
+        })
     }
 }
 
@@ -233,24 +184,11 @@ impl RuntimeExaConnection {
     {
         tracing::debug!("{name}");
         let fut = op(&mut self.inner);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        guarded(name, || {
             connect_back_rt()
                 .block_on(fut)
                 .map_err(|e| UdfError::ConnectBack(e.to_string()))
-        }));
-        tracing::debug!("{name}: returned from block_on");
-        match result {
-            Ok(r) => r,
-            Err(payload) => {
-                let msg = payload
-                    .downcast_ref::<&str>()
-                    .copied()
-                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                    .unwrap_or("unknown panic payload");
-                tracing::debug!("{name} panic: {msg}");
-                Err(UdfError::ConnectBack(format!("panic in {name}: {msg}")))
-            }
-        }
+        })
     }
 }
 
@@ -283,9 +221,7 @@ pub fn open_connection(conn_info: &ConnInfo) -> Result<RuntimeExaConnection, Udf
     ensure_rustls_provider();
     let dsn = build_dsn(conn_info);
     tracing::debug!("open_connection: connecting to {}", conn_info.address);
-    // Wrap in catch_unwind: panics in exarrow-rs/tokio/aws-lc-rs must not
-    // cross the FFI boundary into exaudfclient (undefined behaviour).
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let inner = guarded("open_connection", || {
         tracing::debug!("creating Driver");
         let driver = Driver::new();
         tracing::debug!("Driver created, calling driver.open");
@@ -293,30 +229,34 @@ pub fn open_connection(conn_info: &ConnInfo) -> Result<RuntimeExaConnection, Udf
             .open(&dsn)
             .map_err(|e| UdfError::ConnectBack(e.to_string()))?;
         tracing::debug!("driver.open ok, calling db.connect");
-        let r = connect_back_rt()
+        connect_back_rt()
             .block_on(db.connect())
-            .map_err(|e| UdfError::ConnectBack(e.to_string()));
-        tracing::debug!(
-            "db.connect returned: {}",
-            match &r {
-                Ok(_) => "Ok".to_string(),
-                Err(e) => format!("Err({e})"),
-            }
-        );
-        r
-    }));
-    tracing::debug!("catch_unwind returned");
+            .map_err(|e| UdfError::ConnectBack(e.to_string()))
+    })?;
+    Ok(RuntimeExaConnection { inner })
+}
+
+/// Runs one connect-back step and turns a panic into [`UdfError::ConnectBack`], because a panic
+/// in exarrow-rs, tokio or aws-lc-rs must not cross the FFI boundary into `exaudfclient`.
+fn guarded<T>(name: &str, step: impl FnOnce() -> Result<T, UdfError>) -> Result<T, UdfError> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(step));
     match result {
-        Ok(Ok(inner)) => Ok(RuntimeExaConnection { inner }),
-        Ok(Err(e)) => Err(e),
+        Ok(Ok(value)) => {
+            tracing::debug!("{name}: ok");
+            Ok(value)
+        }
+        Ok(Err(e)) => {
+            tracing::debug!("{name}: error: {e}");
+            Err(e)
+        }
         Err(payload) => {
             let msg = payload
                 .downcast_ref::<&str>()
                 .copied()
                 .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("unknown panic payload");
-            tracing::debug!("panic caught: {msg}");
-            Err(UdfError::ConnectBack(format!("panic: {msg}")))
+            tracing::debug!("{name} panic: {msg}");
+            Err(UdfError::ConnectBack(format!("panic in {name}: {msg}")))
         }
     }
 }
