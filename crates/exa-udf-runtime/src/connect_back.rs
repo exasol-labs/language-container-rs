@@ -282,20 +282,21 @@ fn value_to_parameter(v: &Value) -> Result<Parameter, UdfError> {
     }
 }
 
+// Kept unchanged until cb_log is replaced by tracing in a separate change.
+#[allow(clippy::single_element_loop)]
 fn cb_log(msg: &str) {
     use std::io::Write;
-    match std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("/tmp/cb_debug.txt")
-    {
-        Ok(mut f) => {
+    for path in &["/tmp/cb_debug.txt"] {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             let _ = writeln!(f, "{msg}");
-        }
-        Err(_) => {
-            let _ = writeln!(std::io::stderr(), "[slc-cb] {msg}");
+            return;
         }
     }
+    let _ = writeln!(std::io::stderr(), "[slc-cb] {msg}");
 }
 
 /// Open a new external-client session to the named-connection address.

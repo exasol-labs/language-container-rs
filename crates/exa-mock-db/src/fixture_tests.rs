@@ -4,6 +4,14 @@ use std::time::{Duration, SystemTime};
 
 use super::find_cdylib;
 
+fn dll(lib: &str) -> String {
+    format!(
+        "{}{lib}{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    )
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("exa-mock-db-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -29,9 +37,9 @@ fn place(build: &std::path::Path, pkg: &str, hash: &str, file: &str, age_secs: u
 #[test]
 fn picks_the_most_recently_built_copy() {
     let build = scratch("newest");
-    place(&build, "scalar-double", "aaa", "libscalar_double.so", 60);
-    let newest = place(&build, "scalar-double", "bbb", "libscalar_double.so", 0);
-    place(&build, "set-sum", "ccc", "libset_sum.so", 0);
+    place(&build, "scalar-double", "aaa", &dll("scalar_double"), 60);
+    let newest = place(&build, "scalar-double", "bbb", &dll("scalar_double"), 0);
+    place(&build, "set-sum", "ccc", &dll("set_sum"), 0);
 
     assert_eq!(find_cdylib(&build, "scalar_double").unwrap(), newest);
     fs::remove_dir_all(&build).unwrap();
@@ -40,10 +48,10 @@ fn picks_the_most_recently_built_copy() {
 #[test]
 fn missing_fixture_names_the_file_and_the_searched_dir() {
     let build = scratch("missing");
-    place(&build, "set-sum", "ccc", "libset_sum.so", 0);
+    place(&build, "set-sum", "ccc", &dll("set_sum"), 0);
 
     let err = find_cdylib(&build, "scalar_double").unwrap_err();
-    assert!(err.contains("libscalar_double.so"), "{err}");
+    assert!(err.contains(&dll("scalar_double")), "{err}");
     assert!(err.contains(&build.display().to_string()), "{err}");
     fs::remove_dir_all(&build).unwrap();
 }
