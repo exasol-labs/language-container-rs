@@ -65,7 +65,7 @@ user UDF crate (cdylib)
 - exasol-udf-sdk (crates/exasol-udf-sdk/): public SDK; `UdfRun` and `UdfContext` traits, `Value`, `ExaType`, `ColumnInfo`, `ExaConnection`, the ABI vtable and fingerprint, the `udf_log!` macro, and an optional Arrow `RecordBatch` emit path | owns: ABI version, SDK fingerprint | depends on: none
 - exasol-udf-macros (crates/exasol-udf-macros/): public proc macro `#[exasol_udf]`; generates the `__exa_udf_entry_<NAME>` symbol and vtable, wraps calls in `catch_unwind`, and embeds annotated schemas and the output shape | owns: generated vtable code | depends on: exasol-udf-sdk
 - cargo-exasol-udf (crates/cargo-exasol-udf/): public cargo subcommand with `new`, `build`, and `validate`; `validate` checks entry points, ABI version, fingerprint, glibc symbol floor, and dynamic dependencies against the SLC library surface | owns: glibc floor and library surface lists | depends on: exasol-udf-sdk
-- SLC image (Dockerfile): builds `exaudfclient` in `rust:1.98.1-trixie`, stages a shell-less runtime tree from `debian:trixie-slim`, and exports `lc-rs.tar.gz` from a `scratch` stage | owns: container tarball, bundled license files | depends on: exaudfclient
+- SLC image (Dockerfile): builds `exaudfclient` in `rust:<version>-trixie` at the `rust-toolchain.toml` channel, stages a shell-less runtime tree from `debian:trixie-slim`, and exports `lc-rs.tar.gz` from a `scratch` stage | owns: container tarball, bundled license files | depends on: exaudfclient
 - install script (scripts/install.sh): builds the SLC, places it in BucketFS over HTTP or into an Exasol Personal deployment, and merges the `RUST` entry into `SCRIPT_LANGUAGES` with `ALTER SYSTEM` | owns: none | depends on: SLC image, exapump, BucketFS
 - it (crates/it/): integration-test harness behind the `integration` feature; starts `exasol/docker-db`, uploads the SLC and UDF artifacts to BucketFS, registers `RUST`, and runs SQL | owns: test container lifecycle | depends on: exarrow-rs, testcontainers
 - test-udfs (test-udfs/): fixture UDF cdylib crates loaded by runtime and integration tests | owns: none | depends on: exasol-udf-sdk, exasol-udf-macros
@@ -105,7 +105,7 @@ user UDF crate (cdylib)
 
 ## Constraints
 
-- The Rust toolchain is pinned to 1.98.1 in `rust-toolchain.toml` and must equal the `rust:1.98.1-trixie` builder image in the `Dockerfile`, because the SDK fingerprint embeds the rustc version.
+- The Rust toolchain is pinned in `rust-toolchain.toml`, the single source of the version, and the `rust:<version>-trixie` builder image in the `Dockerfile` and the CI toolchain must equal that channel, because the SDK fingerprint embeds the rustc version.
 - The build is pure Cargo with no Bazel; `exa-proto` generates bindings at build time with a vendored `protoc`, so no system `protoc` is needed.
 - `arrow` stays pinned to the version `exarrow-rs` uses, because the runtime downcasts exarrow-rs result batches with its own `arrow` types. The `.so` boundary does not depend on it: batches cross through the Arrow C Data Interface.
 - `main()` of `exaudfclient` ends with `std::process::exit`, because a normal return joins the connect-back Tokio threads, delays exit by about 10 seconds, and the DB watchdog then sends SIGABRT.
@@ -127,7 +127,7 @@ user UDF crate (cdylib)
 - BucketFS: stores the SLC tarball and the precompiled UDF `.so` files | failure impact: the SLC cannot be registered and Option A UDFs cannot be loaded
 - libzmq (via the `zmq` crate): ZeroMQ transport for the control channel | failure impact: the client cannot connect to the DB
 - exapump CLI: runs the SQL that reads and writes `SCRIPT_LANGUAGES` in `scripts/install.sh` | failure impact: the install script cannot register the language
-- Docker images `rust:1.98.1-trixie` and `debian:trixie-slim`: builder and runtime staging bases of the SLC image | failure impact: the SLC image cannot be built
+- Docker images `rust:<version>-trixie` and `debian:trixie-slim`: builder and runtime staging bases of the SLC image | failure impact: the SLC image cannot be built
 - Docker image `exasol/docker-db`: live database for integration tests and the benchmark driver | failure impact: integration tests and Tier 2 benchmarks cannot run
 - cargo-about and the GCC runtime-exception fetch (network): generate the third-party license bundle in the default build path | failure impact: the default SLC build in `scripts/install.sh` fails
 

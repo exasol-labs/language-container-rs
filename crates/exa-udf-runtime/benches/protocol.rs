@@ -71,14 +71,7 @@ fn rows_per_cycle() -> u64 {
 }
 
 fn bench_udf() -> PathBuf {
-    let exe = std::env::current_exe().expect("current_exe");
-    let so = exe.parent().expect("parent").join(format!(
-        "{}bench_udfs{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    ));
-    assert!(so.exists(), "bench UDF not found: {so:?}");
-    so
+    exa_mock_db::fixture_cdylib_path("bench_udfs")
 }
 
 fn cycles_for(rows: u64) -> u64 {

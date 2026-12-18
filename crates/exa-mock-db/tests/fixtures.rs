@@ -1,20 +1,9 @@
-use std::path::PathBuf;
-
 use exa_mock_db::payload::{encode, int64_col, metadata};
-use exa_mock_db::{EmitCollector, EmitCounters, FrameCursor, Int64Columns, Session};
+use exa_mock_db::{
+    EmitCollector, EmitCounters, FrameCursor, Int64Columns, Session, fixture_cdylib_path as fixture,
+};
 use exa_proto::IterType;
 use exa_udf_runtime::Runtime;
-
-fn fixture(lib: &str) -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let so = exe.parent().unwrap().join(format!(
-        "{}{lib}{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    ));
-    assert!(so.exists(), "fixture not found: {so:?}");
-    so
-}
 
 fn start(
     tag: &str,

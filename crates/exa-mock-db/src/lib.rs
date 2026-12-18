@@ -3,10 +3,12 @@
 //! Everything here describes observable wire behaviour per `zmqcontainer.proto`
 //! and the reference C++ container; no engine internals.
 
+mod fixture;
 pub mod payload;
 mod session;
 mod sink;
 
+pub use fixture::fixture_cdylib_path;
 pub use payload::{ColumnClass, EncodedInput, FrameCursor, Int64Columns, RowSource};
 pub use session::{MOCK_CONN_ID, MockError, Session};
 pub use sink::{EMIT_LIMIT_BYTES, EmitCollector, EmitCounters, EmitSink};

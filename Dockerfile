@@ -1,6 +1,6 @@
 # Stage 1: Builder — compiles the client on the same Debian release the staging
 # stage donates its runtime from, so the shipped binary and the bundled glibc match.
-FROM rust:1.98.1-trixie AS builder
+FROM rust:1.100.1-trixie AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     protobuf-compiler \
@@ -22,8 +22,8 @@ COPY crates/ ./crates/
 COPY test-udfs/ ./test-udfs/
 COPY benches/ ./benches/
 
-# The workspace toolchain pin and the image toolchain are both 1.98.1; drop
-# the pin so the image's own 1.98.1 toolchain is used (no version split). A
+# The workspace toolchain pin and the image toolchain are both 1.100.1; drop
+# the pin so the image's own 1.100.1 toolchain is used (no version split). A
 # pin left in place would silently shadow the image toolchain.
 RUN rm rust-toolchain.toml
 
