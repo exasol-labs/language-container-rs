@@ -270,12 +270,7 @@ impl Harness {
     /// Read UDF client diagnostic logs from inside the container and return them as a string.
     pub async fn dump_udf_logs(&self) -> String {
         let script = concat!(
-            // Search entire container filesystem for debug files the SLC may have written
-            "echo '=== Searching for exaudf debug files ===';",
-            " find / -maxdepth 8 -name 'cb_debug.txt'",
-            " 2>/dev/null | head -10",
-            " | xargs -I{} sh -c 'echo \"=== {} ===\"; cat {}' 2>/dev/null;",
-            " echo '=== EXASolution log tail ===';",
+            "echo '=== EXASolution log tail ===';",
             " tail -50 /exa/logs/logd/EXASolution_DB1.log 2>/dev/null || echo '(not found)';",
             " echo '=== exa logs list ===';",
             " find /exa/logs -type f 2>/dev/null | head -20;",

@@ -113,3 +113,75 @@ fn connect_back_dsn_built_only_from_connection_object() {
         "DSN must contain conn.address; got: {dsn}"
     );
 }
+
+#[derive(Clone)]
+struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Capture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+    type Writer = Capture;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Runs `f` under a subscriber that keeps this crate's events at `level`; returns what it wrote.
+fn captured(level: tracing::Level, f: impl FnOnce()) -> String {
+    use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt;
+    let capture = Capture(Default::default());
+    let (filter, handle) =
+        tracing_subscriber::reload::Layer::new(tracing_subscriber::EnvFilter::new("off"));
+    let sub = tracing_subscriber::registry().with(filter).with(
+        tracing_subscriber::fmt::layer()
+            .with_writer(capture.clone())
+            .with_ansi(false),
+    );
+    tracing::subscriber::with_default(sub, || {
+        // modify() rebuilds the callsite interest cache, so an earlier run's level does not stick.
+        let _ = handle.modify(|f| {
+            *f = tracing_subscriber::EnvFilter::new(format!("exa_udf_runtime={level}"))
+        });
+        f();
+    });
+    let out = capture.0.lock().unwrap().clone();
+    String::from_utf8(out).unwrap()
+}
+
+/// Scenario: Connect-back diagnostics are debug-level tracing events
+#[test]
+fn connect_back_diagnostics_are_debug_tracing_events() {
+    let refused = ConnInfo {
+        kind: "EXASOL".into(),
+        address: "127.0.0.1:1".into(),
+        user: "sys".into(),
+        password: "exasol".into(),
+    };
+
+    let at_debug = captured(tracing::Level::DEBUG, || {
+        assert!(matches!(
+            open_connection(&refused),
+            Err(UdfError::ConnectBack(_))
+        ));
+    });
+    assert!(
+        at_debug.contains("DEBUG") && at_debug.contains("127.0.0.1:1"),
+        "no debug event names the address:\n{at_debug}"
+    );
+
+    let at_info = captured(tracing::Level::INFO, || {
+        let _ = open_connection(&refused);
+    });
+    assert!(
+        !at_info.contains("127.0.0.1:1"),
+        "connect-back diagnostics leak above debug:\n{at_info}"
+    );
+}
