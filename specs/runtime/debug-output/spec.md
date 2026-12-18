@@ -80,3 +80,10 @@ A UDF author developing a Rust UDF CAN watch the SLC's runtime diagnostics live 
 * *WHEN* the runtime buffers rows and flushes an `MT_EMIT` message
 * *THEN* it MUST emit tracing events around the emit-buffer push and the flush recording bytes buffered, bytes flushed, and the flush outcome
 * *AND* these events MUST originate host-side without crossing the `.so` boundary
+
+### Scenario: Connect-back diagnostics are debug-level tracing events
+
+* *GIVEN* a UDF session that opens a connect-back connection and runs statements over it
+* *WHEN* the runtime records any connect-back diagnostic, including connection open and close, statement and transaction-control start and end, errors, and caught panics
+* *THEN* it MUST emit the diagnostic as a `tracing` event at `debug` level, so it reaches stderr only when the resolved debug level permits `debug`
+* *AND* the runtime MUST NOT write connect-back diagnostics to a file, or to stderr outside `tracing`
