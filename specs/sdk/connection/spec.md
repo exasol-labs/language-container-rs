@@ -2,6 +2,11 @@
 
 Defines the SDK surface of a `CONNECTION` object lookup: the `ConnectionObject` credential struct and the lookup's error variant. Both are independent of connect-back.
 
+## Background
+
+- A UDF looks up a named `CONNECTION` object through `UdfContext::connection`; the database returns its credentials over the control channel.
+- The connect-back surface (`sdk/connect-back`) takes a `ConnectionObject`, but a lookup does not open a connect-back session.
+
 ## Scenarios
 
 ### Scenario: ConnectionObject is a public SDK type outside connect-back
