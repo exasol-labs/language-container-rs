@@ -218,3 +218,237 @@ fn guarded_passes_results_through() {
         "{err:?}"
     );
 }
+
+/// Stands in for a live exarrow-rs session; records each call in `calls`, which outlives the connection.
+#[derive(Default)]
+struct FakeSession {
+    batches: Vec<RecordBatch>,
+    update_count: i64,
+    fail: Option<&'static str>,
+    close_fails: bool,
+    calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl FakeSession {
+    fn record(&self, call: impl Into<String>) -> Result<(), QueryError> {
+        self.calls.lock().unwrap().push(call.into());
+        self.fail
+            .map_or(Ok(()), |m| Err(QueryError::ExecutionFailed(m.into())))
+    }
+}
+
+impl Session for FakeSession {
+    type Stmt = String;
+    async fn query_all(&mut self, sql: &str) -> Result<Vec<RecordBatch>, QueryError> {
+        self.record(format!("query {sql}"))?;
+        Ok(std::mem::take(&mut self.batches))
+    }
+    async fn execute_update(&mut self, sql: &str) -> Result<i64, QueryError> {
+        self.record(format!("update {sql}"))?;
+        Ok(self.update_count)
+    }
+    async fn prepare(&mut self, sql: &str) -> Result<String, QueryError> {
+        self.record(format!("prepare {sql}"))?;
+        Ok(sql.to_owned())
+    }
+    async fn execute_batch_update(
+        &mut self,
+        stmt: &String,
+        rows: &[Vec<Parameter>],
+    ) -> Result<i64, QueryError> {
+        self.record(format!("batch {stmt} x{}", rows.len()))?;
+        Ok(self.update_count)
+    }
+    async fn close_prepared(&mut self, stmt: String) -> Result<(), QueryError> {
+        self.calls.lock().unwrap().push(format!("close {stmt}"));
+        if self.close_fails {
+            return Err(QueryError::InvalidState("already closed".into()));
+        }
+        Ok(())
+    }
+    async fn begin(&mut self) -> Result<(), QueryError> {
+        self.record("begin")
+    }
+    async fn commit(&mut self) -> Result<(), QueryError> {
+        self.record("commit")
+    }
+    async fn rollback(&mut self) -> Result<(), QueryError> {
+        self.record("rollback")
+    }
+    async fn shutdown(&mut self) {
+        self.calls.lock().unwrap().push("shutdown".into());
+    }
+}
+
+fn int_batch(values: &[i64]) -> RecordBatch {
+    let col = arrow::array::Int64Array::from(values.to_vec());
+    RecordBatch::try_from_iter([("N", std::sync::Arc::new(col) as arrow::array::ArrayRef)]).unwrap()
+}
+
+fn calls_of(conn: &RuntimeExaConnection<FakeSession>) -> Vec<String> {
+    conn.inner.calls.lock().unwrap().clone()
+}
+
+#[test]
+fn query_converts_every_batch_in_order() {
+    let mut conn = RuntimeExaConnection {
+        inner: FakeSession {
+            batches: vec![int_batch(&[1, 2]), int_batch(&[3])],
+            ..Default::default()
+        },
+    };
+    let rows = conn.query("SELECT N FROM T").unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            vec![Value::Int64(1)],
+            vec![Value::Int64(2)],
+            vec![Value::Int64(3)]
+        ]
+    );
+    assert_eq!(calls_of(&conn), ["query SELECT N FROM T"]);
+}
+
+#[test]
+fn query_for_each_stops_at_the_first_callback_error() {
+    let mut conn = RuntimeExaConnection {
+        inner: FakeSession {
+            batches: vec![int_batch(&[1, 2, 3])],
+            ..Default::default()
+        },
+    };
+    let mut seen = 0;
+    let err = conn
+        .query_for_each("SELECT N FROM T", &mut |_| {
+            seen += 1;
+            Err(UdfError::ConnectBack("stop".into()))
+        })
+        .unwrap_err();
+    assert!(
+        matches!(&err, UdfError::ConnectBack(m) if m == "stop"),
+        "{err:?}"
+    );
+    assert_eq!(seen, 1);
+}
+
+#[test]
+fn session_errors_surface_as_connect_back_errors() {
+    let mut conn = RuntimeExaConnection {
+        inner: FakeSession {
+            fail: Some("lost"),
+            ..Default::default()
+        },
+    };
+    let lost = |r: Result<(), UdfError>| {
+        assert!(
+            matches!(&r, Err(UdfError::ConnectBack(m)) if m.contains("lost")),
+            "{r:?}"
+        )
+    };
+    lost(conn.query("SELECT 1").map(drop));
+    lost(conn.execute("DELETE FROM T").map(drop));
+    lost(conn.execute_batch("INSERT", &[vec![Value::Null]]).map(drop));
+    lost(conn.begin());
+    lost(conn.commit());
+    lost(conn.rollback());
+    assert_eq!(
+        calls_of(&conn),
+        [
+            "query SELECT 1",
+            "update DELETE FROM T",
+            "prepare INSERT",
+            "begin",
+            "commit",
+            "rollback"
+        ]
+    );
+}
+
+#[test]
+fn execute_clamps_a_negative_row_count_to_zero() {
+    let mut conn = RuntimeExaConnection {
+        inner: FakeSession {
+            update_count: -1,
+            ..Default::default()
+        },
+    };
+    assert_eq!(conn.execute("CREATE TABLE T (N INT)").unwrap(), 0);
+    conn.inner.update_count = 4;
+    assert_eq!(conn.execute("DELETE FROM T").unwrap(), 4);
+}
+
+#[test]
+fn transaction_control_reaches_the_session() {
+    let mut conn = RuntimeExaConnection {
+        inner: FakeSession::default(),
+    };
+    conn.begin().unwrap();
+    conn.commit().unwrap();
+    conn.rollback().unwrap();
+    assert_eq!(calls_of(&conn), ["begin", "commit", "rollback"]);
+}
+
+#[test]
+fn execute_batch_prepares_runs_and_closes_once() {
+    let mut conn = RuntimeExaConnection {
+        inner: FakeSession {
+            update_count: 2,
+            ..Default::default()
+        },
+    };
+    let rows = [vec![Value::Int64(1)], vec![Value::Int64(2)]];
+    assert_eq!(
+        conn.execute_batch("INSERT INTO T VALUES (?)", &rows)
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        calls_of(&conn),
+        [
+            "prepare INSERT INTO T VALUES (?)",
+            "batch INSERT INTO T VALUES (?) x2",
+            "close INSERT INTO T VALUES (?)"
+        ]
+    );
+}
+
+#[test]
+fn execute_batch_keeps_its_count_when_close_fails() {
+    let mut conn = RuntimeExaConnection {
+        inner: FakeSession {
+            update_count: 1,
+            close_fails: true,
+            ..Default::default()
+        },
+    };
+    assert_eq!(
+        conn.execute_batch("INSERT", &[vec![Value::Null]]).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn execute_batch_skips_the_session_for_no_rows_or_unmapped_values() {
+    let mut conn = RuntimeExaConnection {
+        inner: FakeSession::default(),
+    };
+    assert_eq!(conn.execute_batch("INSERT", &[]).unwrap(), 0);
+    let date = Value::Date(chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
+    assert!(matches!(
+        conn.execute_batch("INSERT", &[vec![date]]),
+        Err(UdfError::Unimplemented(_))
+    ));
+    assert!(calls_of(&conn).is_empty());
+}
+
+#[test]
+fn dropping_the_connection_shuts_the_session_down() {
+    let calls = std::sync::Arc::default();
+    drop(RuntimeExaConnection {
+        inner: FakeSession {
+            calls: std::sync::Arc::clone(&calls),
+            ..Default::default()
+        },
+    });
+    assert_eq!(*calls.lock().unwrap(), ["shutdown"]);
+}

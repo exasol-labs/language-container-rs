@@ -10,9 +10,11 @@
 //! thread is a plain OS thread (never itself inside a Tokio context), so
 //! `block_on` cannot trigger the "cannot block within a runtime" panic.
 
+use arrow::record_batch::RecordBatch;
 use exa_zmq_protocol::ConnInfo;
-use exarrow_rs::Parameter;
 use exarrow_rs::adbc::{Connection, Driver};
+use exarrow_rs::error::QueryError;
+use exarrow_rs::{Parameter, PreparedStatement};
 use exasol_udf_sdk::connect_back::ExaConnection;
 use exasol_udf_sdk::error::UdfError;
 use exasol_udf_sdk::value::Value;
@@ -42,24 +44,59 @@ fn connect_back_rt() -> &'static TokioRuntime {
     })
 }
 
-/// A live Exasol connection backed by the async exarrow-rs ADBC connection,
-/// driven synchronously through the shared connect-back runtime.
-pub struct RuntimeExaConnection {
-    inner: Connection,
+/// The exarrow-rs session calls connect-back drives. A trait only so unit tests can stand in
+/// for a live database session.
+pub(crate) trait Session: Send {
+    type Stmt;
+    async fn query_all(&mut self, sql: &str) -> Result<Vec<RecordBatch>, QueryError>;
+    async fn execute_update(&mut self, sql: &str) -> Result<i64, QueryError>;
+    async fn prepare(&mut self, sql: &str) -> Result<Self::Stmt, QueryError>;
+    async fn execute_batch_update(
+        &mut self,
+        stmt: &Self::Stmt,
+        rows: &[Vec<Parameter>],
+    ) -> Result<i64, QueryError>;
+    async fn close_prepared(&mut self, stmt: Self::Stmt) -> Result<(), QueryError>;
+    async fn begin(&mut self) -> Result<(), QueryError>;
+    async fn commit(&mut self) -> Result<(), QueryError>;
+    async fn rollback(&mut self) -> Result<(), QueryError>;
+    async fn shutdown(&mut self);
 }
 
-impl Drop for RuntimeExaConnection {
+// One line per method: only a live database reaches this adapter, so it stays as small as possible.
+#[rustfmt::skip]
+impl Session for Connection {
+    type Stmt = PreparedStatement;
+    async fn query_all(&mut self, sql: &str) -> Result<Vec<RecordBatch>, QueryError> { Connection::execute(self, sql).await?.fetch_all().await }
+    async fn execute_update(&mut self, sql: &str) -> Result<i64, QueryError> { Connection::execute_update(self, sql).await }
+    async fn prepare(&mut self, sql: &str) -> Result<PreparedStatement, QueryError> { Connection::prepare(self, sql).await }
+    async fn execute_batch_update(&mut self, stmt: &PreparedStatement, rows: &[Vec<Parameter>]) -> Result<i64, QueryError> { Connection::execute_batch_update(self, stmt, rows).await }
+    async fn close_prepared(&mut self, stmt: PreparedStatement) -> Result<(), QueryError> { Connection::close_prepared(self, stmt).await }
+    async fn begin(&mut self) -> Result<(), QueryError> { self.begin_transaction().await }
+    async fn commit(&mut self) -> Result<(), QueryError> { Connection::commit(self).await }
+    async fn rollback(&mut self) -> Result<(), QueryError> { Connection::rollback(self).await }
+    // Errors are ignored: this runs from a destructor.
+    async fn shutdown(&mut self) { let _ = Connection::shutdown(self).await; }
+}
+
+/// A live Exasol connection backed by the async exarrow-rs ADBC connection,
+/// driven synchronously through the shared connect-back runtime.
+pub struct RuntimeExaConnection<S: Session = Connection> {
+    inner: S,
+}
+
+impl<S: Session> Drop for RuntimeExaConnection<S> {
     fn drop(&mut self) {
         tracing::debug!("drop: shutdown start");
         // Drive the async close inside the Tokio runtime so that TLS teardown
         // (SSL_shutdown, tokio::net::TcpStream deregister) happens while the
-        // IO driver is live.  Errors are ignored — we're in a destructor.
-        let _ = connect_back_rt().block_on(self.inner.shutdown());
+        // IO driver is live.
+        connect_back_rt().block_on(self.inner.shutdown());
         tracing::debug!("drop: shutdown done");
     }
 }
 
-impl ExaConnection for RuntimeExaConnection {
+impl<S: Session> ExaConnection for RuntimeExaConnection<S> {
     /// Override the default `query_for_each` so result batches are converted
     /// and consumed one at a time, in the runtime's own arrow-link context.
     ///
@@ -70,7 +107,7 @@ impl ExaConnection for RuntimeExaConnection {
     /// downcast fails on a `TypeId` mismatch.
     ///
     /// The fetch is driven with a single `block_on` over
-    /// `execute(sql).await?.fetch_all().await?`. We deliberately do not use
+    /// `execute(sql).await?.fetch_all().await?` (see `Session::query_all`). We deliberately do not use
     /// `ResultSet::into_iterator()` / `next_batch()`: those call
     /// `Handle::try_current()` then `handle.block_on(...)`, which on our
     /// `current_thread` runtime would re-enter the only runtime thread from
@@ -85,15 +122,9 @@ impl ExaConnection for RuntimeExaConnection {
     ) -> Result<(), UdfError> {
         tracing::debug!("query_for_each: '{sql}'");
         let batches = guarded("query_for_each", || {
-            connect_back_rt().block_on(async {
-                self.inner
-                    .execute(sql)
-                    .await
-                    .map_err(|e| UdfError::ConnectBack(e.to_string()))?
-                    .fetch_all()
-                    .await
-                    .map_err(|e| UdfError::ConnectBack(e.to_string()))
-            })
+            connect_back_rt()
+                .block_on(self.inner.query_all(sql))
+                .map_err(|e| UdfError::ConnectBack(e.to_string()))
         })?;
         tracing::debug!("query_for_each: ok, {} batches", batches.len());
         for batch in batches {
@@ -130,7 +161,7 @@ impl ExaConnection for RuntimeExaConnection {
     }
 
     fn begin(&mut self) -> Result<(), UdfError> {
-        self.run_txn_op("begin", |inner| inner.begin_transaction())
+        self.run_txn_op("begin", |inner| inner.begin())
     }
 
     fn commit(&mut self) -> Result<(), UdfError> {
@@ -172,15 +203,15 @@ impl ExaConnection for RuntimeExaConnection {
     }
 }
 
-impl RuntimeExaConnection {
+impl<S: Session> RuntimeExaConnection<S> {
     /// Drive an async transaction control operation to completion on the shared
     /// connect-back runtime, mapping `QueryError` to [`UdfError::ConnectBack`]
     /// and catching any panic so it cannot cross the UDF FFI boundary — the same
     /// contract as `query_for_each`/`execute`.
     fn run_txn_op<'a, F, Fut>(&'a mut self, name: &str, op: F) -> Result<(), UdfError>
     where
-        F: FnOnce(&'a mut Connection) -> Fut,
-        Fut: std::future::Future<Output = Result<(), exarrow_rs::error::QueryError>> + 'a,
+        F: FnOnce(&'a mut S) -> Fut,
+        Fut: std::future::Future<Output = Result<(), QueryError>> + 'a,
     {
         tracing::debug!("{name}");
         let fut = op(&mut self.inner);
