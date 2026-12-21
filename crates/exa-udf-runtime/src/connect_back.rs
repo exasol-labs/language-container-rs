@@ -63,20 +63,40 @@ pub(crate) trait Session: Send {
     async fn shutdown(&mut self);
 }
 
-// One line per method: only a live database reaches this adapter, so it stays as small as possible.
-#[rustfmt::skip]
 impl Session for Connection {
     type Stmt = PreparedStatement;
-    async fn query_all(&mut self, sql: &str) -> Result<Vec<RecordBatch>, QueryError> { Connection::execute(self, sql).await?.fetch_all().await }
-    async fn execute_update(&mut self, sql: &str) -> Result<i64, QueryError> { Connection::execute_update(self, sql).await }
-    async fn prepare(&mut self, sql: &str) -> Result<PreparedStatement, QueryError> { Connection::prepare(self, sql).await }
-    async fn execute_batch_update(&mut self, stmt: &PreparedStatement, rows: &[Vec<Parameter>]) -> Result<i64, QueryError> { Connection::execute_batch_update(self, stmt, rows).await }
-    async fn close_prepared(&mut self, stmt: PreparedStatement) -> Result<(), QueryError> { Connection::close_prepared(self, stmt).await }
-    async fn begin(&mut self) -> Result<(), QueryError> { self.begin_transaction().await }
-    async fn commit(&mut self) -> Result<(), QueryError> { Connection::commit(self).await }
-    async fn rollback(&mut self) -> Result<(), QueryError> { Connection::rollback(self).await }
-    // Errors are ignored: this runs from a destructor.
-    async fn shutdown(&mut self) { let _ = Connection::shutdown(self).await; }
+    async fn query_all(&mut self, sql: &str) -> Result<Vec<RecordBatch>, QueryError> {
+        Connection::execute(self, sql).await?.fetch_all().await
+    }
+    async fn execute_update(&mut self, sql: &str) -> Result<i64, QueryError> {
+        Connection::execute_update(self, sql).await
+    }
+    async fn prepare(&mut self, sql: &str) -> Result<PreparedStatement, QueryError> {
+        Connection::prepare(self, sql).await
+    }
+    async fn execute_batch_update(
+        &mut self,
+        stmt: &PreparedStatement,
+        rows: &[Vec<Parameter>],
+    ) -> Result<i64, QueryError> {
+        Connection::execute_batch_update(self, stmt, rows).await
+    }
+    async fn close_prepared(&mut self, stmt: PreparedStatement) -> Result<(), QueryError> {
+        Connection::close_prepared(self, stmt).await
+    }
+    async fn begin(&mut self) -> Result<(), QueryError> {
+        self.begin_transaction().await
+    }
+    async fn commit(&mut self) -> Result<(), QueryError> {
+        Connection::commit(self).await
+    }
+    async fn rollback(&mut self) -> Result<(), QueryError> {
+        Connection::rollback(self).await
+    }
+    async fn shutdown(&mut self) {
+        // Errors are ignored: this runs from a destructor.
+        let _ = Connection::shutdown(self).await;
+    }
 }
 
 /// A live Exasol connection backed by the async exarrow-rs ADBC connection,

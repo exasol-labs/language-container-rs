@@ -452,3 +452,137 @@ fn dropping_the_connection_shuts_the_session_down() {
     });
     assert_eq!(*calls.lock().unwrap(), ["shutdown"]);
 }
+
+/// Public half of a throwaway 1024-bit key: the fake peer never decrypts the password.
+const FAKE_SERVER_KEY: &str = "-----BEGIN RSA PUBLIC KEY-----
+MIGJAoGBALUZPIjsXQMju6cIHEtbfk1YpB5n+6Dw7QZqxsGVD5iUP2tK5nPAj2IG
+huB0gNEWqUpKU8nxBnkAXpRwWOSF7yFwHqd6ZQwJKZURHtgYcglJkLbyCaHIjZrW
+X4ZZazLirUF4hedqb5VgE+aqAIrJvdHfhMs9C6gfN5Gc0DpkVI6zAgMBAAE=
+-----END RSA PUBLIC KEY-----";
+
+/// The answer a minimal Exasol WebSocket API peer gives to one request.
+fn fake_exasol_answer(request: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    let ok = json!({"status": "ok"});
+    let row_count = |n: i64| {
+        json!({"status": "ok", "responseData": {"numResults": 1,
+            "results": [{"resultType": "rowCount", "rowCount": n}]}})
+    };
+    // The auth step carries the credentials and no `command`.
+    if request.get("username").is_some() {
+        return json!({"status": "ok", "responseData": {
+            "sessionId": 1, "protocolVersion": 3, "releaseVersion": "2026.1.0",
+            "databaseName": "exa", "productName": "Exasol", "maxDataMessageSize": 1_048_576}});
+    }
+    match request["command"].as_str().unwrap_or_default() {
+        "login" => json!({"status": "ok", "responseData": {
+            "publicKeyPem": FAKE_SERVER_KEY, "publicKeyModulus": "00", "publicKeyExponent": "010001"}}),
+        "getAttributes" => json!({"status": "ok", "attributes": {"autocommit": true}}),
+        "execute"
+            if request["sqlText"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("SELECT")) =>
+        {
+            json!({"status": "ok", "responseData": {"numResults": 1, "results": [{
+                "resultType": "resultSet", "resultSet": {
+                    "numColumns": 1, "numRows": 2, "numRowsInMessage": 2,
+                    "columns": [{"name": "S", "dataType": {"type": "VARCHAR", "size": 10}}],
+                    "data": [["a", "b"]]}}]}})
+        }
+        "execute" => row_count(3),
+        "createPreparedStatement" => json!({"status": "ok", "responseData": {
+            "statementHandle": 1, "parameterData": {"numColumns": 1, "columns": [
+                {"name": "N", "dataType": {"type": "DECIMAL", "precision": 18, "scale": 0}}]}}}),
+        "executePreparedStatement" => row_count(2),
+        _ => ok,
+    }
+}
+
+/// Serves one plain `ws://` session on its own thread; returns the port and the commands received.
+fn fake_exasol() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let log = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
+    let seen = std::sync::Arc::clone(&log);
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = ws.next().await {
+                let request: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let command = request["command"].as_str().unwrap_or_default().to_owned();
+                let answer = fake_exasol_answer(&request);
+                seen.lock()
+                    .unwrap()
+                    .push(match request["sqlText"].as_str() {
+                        Some(sql) => format!("{command} {sql}"),
+                        None => command,
+                    });
+                if ws
+                    .send(Message::Text(answer.to_string().into()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+    });
+    (port, log)
+}
+
+#[test]
+fn exarrow_session_drives_every_call_over_a_real_connection() {
+    let (port, log) = fake_exasol();
+    let dsn = format!("exasol://sys:exasol@127.0.0.1:{port}?tls=0&transport=websocket");
+    let inner = connect_back_rt()
+        .block_on(Driver::new().open(&dsn).unwrap().connect())
+        .unwrap();
+    let mut conn = RuntimeExaConnection { inner };
+
+    assert_eq!(
+        conn.query("SELECT S FROM T").unwrap(),
+        vec![
+            vec![Value::String("a".into())],
+            vec![Value::String("b".into())]
+        ]
+    );
+    assert_eq!(conn.execute("DELETE FROM T").unwrap(), 3);
+    let rows = [vec![Value::Int64(1)], vec![Value::Int64(2)]];
+    assert_eq!(
+        conn.execute_batch("INSERT INTO T VALUES (?)", &rows)
+            .unwrap(),
+        2
+    );
+    conn.begin().unwrap();
+    conn.commit().unwrap();
+    conn.begin().unwrap();
+    conn.rollback().unwrap();
+    drop(conn);
+
+    let log = log.lock().unwrap().clone();
+    assert_eq!(
+        log[2..],
+        [
+            "execute SELECT S FROM T",
+            "execute DELETE FROM T",
+            "createPreparedStatement INSERT INTO T VALUES (?)",
+            "executePreparedStatement",
+            "closePreparedStatement",
+            "setAttributes",
+            "execute COMMIT",
+            "setAttributes",
+            "execute ROLLBACK",
+            "disconnect",
+        ],
+        "after the two login steps"
+    );
+}
