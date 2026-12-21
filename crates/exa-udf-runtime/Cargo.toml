@@ -47,6 +47,9 @@ exasol-udf-sdk = { path = "../exasol-udf-sdk", features = ["test-support"] }
 zmq = { workspace = true }
 prost = { workspace = true }
 tracing-subscriber = { workspace = true }
+# Fake Exasol WebSocket peer for the connect-back unit tests; both already come in through exarrow-rs.
+tokio-tungstenite = "0.28"
+futures-util = "0.3"
 # Fixture cdylibs the tests dlopen; the dependency edge is what makes Cargo
 # build and rebuild them. Path resolution: `tests/common/mod.rs`.
 annotated-fixture = { path = "../../test-udfs/annotated-fixture" }
