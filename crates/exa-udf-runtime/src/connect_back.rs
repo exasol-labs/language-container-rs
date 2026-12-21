@@ -181,15 +181,15 @@ impl<S: Session> ExaConnection for RuntimeExaConnection<S> {
     }
 
     fn begin(&mut self) -> Result<(), UdfError> {
-        self.run_txn_op("begin", |inner| inner.begin())
+        self.run_txn_op("begin", S::begin)
     }
 
     fn commit(&mut self) -> Result<(), UdfError> {
-        self.run_txn_op("commit", |inner| inner.commit())
+        self.run_txn_op("commit", S::commit)
     }
 
     fn rollback(&mut self) -> Result<(), UdfError> {
-        self.run_txn_op("rollback", |inner| inner.rollback())
+        self.run_txn_op("rollback", S::rollback)
     }
 
     fn execute_batch(&mut self, sql: &str, rows: &[Vec<Value>]) -> Result<u64, UdfError> {
